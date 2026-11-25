@@ -1,46 +1,32 @@
-import socket
+import json
 import sys
-import threading
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from main import Server  # noqa: E402
+from protocol import Command, ProtocolError, response  # noqa: E402
 
 
-def start_server():
-    srv = Server(port=0)
-    threading.Thread(target=srv.serve, daemon=True).start()
-    return srv
+def test_command_preserves_reference_object_shape_and_unicode():
+    command = Command.from_line(
+        b'{"CommandName":"PublishMessage","ParametersList":["forum-id","Ciao \xf0\x9f\x91\x8b"]}'
+    )
+    assert command.command_name == "PublishMessage"
+    assert command.parameters_list == ["forum-id", "Ciao 👋"]
 
 
-def connect(port):
-    c = socket.create_connection(("127.0.0.1", port))
-    return c, c.makefile("r", encoding="utf-8")
+@pytest.mark.parametrize(
+    "line,error",
+    [(b"not json", "invalid_json"), (b"[]", "invalid_command"), (b'{"CommandName":"Ping","ParametersList":"bad"}', "invalid_parameters")],
+)
+def test_invalid_commands_are_rejected(line, error):
+    with pytest.raises(ProtocolError, match=error):
+        Command.from_line(line)
 
 
-def say(c, r, line):
-    c.sendall((line + "\n").encode())
-    return r.readline().strip()
-
-
-def test_publish_reaches_subscriber():
-    srv = start_server()
-    (pub, pr), (sub, sr) = connect(srv.port), connect(srv.port)
-    assert say(pub, pr, "LOGIN alice") == "OK"
-    assert say(sub, sr, "LOGIN bob") == "OK"
-    assert say(sub, sr, "SUBSCRIBE alice") == "OK"
-    assert say(pub, pr, "PUBLISH hello") == "OK"
-    assert sr.readline().strip() == "MSG alice hello"
-
-
-def test_login_required():
-    srv = start_server()
-    c, r = connect(srv.port)
-    assert say(c, r, "PUBLISH x") == "ERR login required"
-
-
-def test_username_taken():
-    srv = start_server()
-    (a, ar), (b, br) = connect(srv.port), connect(srv.port)
-    assert say(a, ar, "LOGIN alice") == "OK"
-    assert say(b, br, "LOGIN alice") == "ERR username taken"
+def test_response_is_a_single_newline_terminated_json_frame():
+    frame = response("event", {"event": "message", "message": {"body": "Ciao 👋"}})
+    assert frame.endswith(b"\n")
+    assert frame.count(b"\n") == 1
+    assert json.loads(frame) == {"Result": "event", "Data": {"event": "message", "message": {"body": "Ciao 👋"}}}

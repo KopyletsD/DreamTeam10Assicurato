@@ -1,3 +1,11 @@
 bin/
 obj/
 .vs/
+.env
+server/.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+TestResults/
+artifacts/
