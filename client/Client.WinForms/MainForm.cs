@@ -24,8 +24,9 @@ public sealed class MainForm : Form
     private readonly Button _send = new() { Text = "Post", Dock = DockStyle.Right, Width = 76, Enabled = false };
     private readonly Button _refresh = new() { Text = "Refresh", AutoSize = true, Enabled = false };
     private readonly Label _status = new() { Text = "Disconnected. Enter the server address, port, and username.", AutoSize = true };
-    private readonly HashSet<string> _messageIds = [];
+    private readonly HashSet<string> _messageIds = new HashSet<string>();
     private Forum? _currentForum;
+    private SplitContainer? _contentSplit;
     private bool _subscribed;
 
     public MainForm()
@@ -35,11 +36,11 @@ public sealed class MainForm : Form
         MinimumSize = new Size(820, 560);
         BuildLayout();
 
-        _connect.Click += async (_, _) => await ConnectAsync();
-        _createForum.Click += async (_, _) => await CreateForumAsync();
-        _subscribe.Click += async (_, _) => await SubscribeAsync();
-        _send.Click += async (_, _) => await PublishAsync();
-        _refresh.Click += async (_, _) => await RefreshFeedsAsync();
+        _connect.Click += async (sender, eventArgs) => await ConnectAsync();
+        _createForum.Click += async (sender, eventArgs) => await CreateForumAsync();
+        _subscribe.Click += async (sender, eventArgs) => await SubscribeAsync();
+        _send.Click += async (sender, eventArgs) => await PublishAsync();
+        _refresh.Click += async (sender, eventArgs) => await RefreshFeedsAsync();
         _messageBody.KeyDown += async (_, eventArgs) =>
         {
             if (eventArgs.KeyCode == Keys.Enter && eventArgs.Control)
@@ -48,19 +49,32 @@ public sealed class MainForm : Form
                 await PublishAsync();
             }
         };
-        _popular.DoubleClick += async (_, _) => await OpenSelectedForumAsync(_popular);
-        _recent.DoubleClick += async (_, _) => await OpenSelectedForumAsync(_recent);
-        _pingTimer.Tick += async (_, _) => await PingAsync();
+        _popular.DoubleClick += async (sender, eventArgs) => await OpenSelectedForumAsync(_popular);
+        _recent.DoubleClick += async (sender, eventArgs) => await OpenSelectedForumAsync(_recent);
+        _pingTimer.Tick += async (sender, eventArgs) => await PingAsync();
         _client.EventReceived += liveEvent => BeginOnUi(() => _ = HandleLiveEventAsync(liveEvent));
         _client.ProtocolWarning += message => BeginOnUi(() => SetStatus(message, true));
         _client.Disconnected += () => BeginOnUi(SetDisconnected);
-        FormClosing += (_, _) => _client.Dispose();
+        FormClosing += (sender, eventArgs) => _client.Dispose();
+    }
+
+    protected override void OnShown(EventArgs eventArgs)
+    {
+        base.OnShown(eventArgs);
+        if (_contentSplit is null)
+            return;
+
+        _contentSplit.Panel1MinSize = 160;
+        _contentSplit.Panel2MinSize = 200;
+        int maximumTopPanelHeight = _contentSplit.ClientSize.Height - _contentSplit.Panel2MinSize - _contentSplit.SplitterWidth;
+        if (maximumTopPanelHeight >= _contentSplit.Panel1MinSize)
+            _contentSplit.SplitterDistance = Math.Min(250, maximumTopPanelHeight);
     }
 
     private void BuildLayout()
     {
         var connectionBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(8, 7, 8, 0), WrapContents = false };
-        connectionBar.Controls.AddRange([new Label { Text = "Server", AutoSize = true, Padding = new Padding(0, 5, 2, 0) }, _host, new Label { Text = "Port", AutoSize = true, Padding = new Padding(8, 5, 2, 0) }, _port, _username, _connect, _refresh]);
+        connectionBar.Controls.AddRange(new Control[] { new Label { Text = "Server", AutoSize = true, Padding = new Padding(0, 5, 2, 0) }, _host, new Label { Text = "Port", AutoSize = true, Padding = new Padding(8, 5, 2, 0) }, _port, _username, _connect, _refresh });
 
         var createPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10) };
         createPanel.Controls.Add(_createForum);
@@ -88,7 +102,9 @@ public sealed class MainForm : Form
         discussion.Controls.Add(compose);
         discussion.Controls.Add(forumHeader);
 
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 250, Panel1MinSize = 160, Panel2MinSize = 200 };
+       var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
+        _contentSplit = split;
+        _contentSplit = split;
         split.Panel1.Controls.Add(_feeds);
         split.Panel2.Controls.Add(discussion);
 
