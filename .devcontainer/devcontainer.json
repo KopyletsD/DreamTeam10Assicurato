@@ -1,0 +1,12 @@
+{
+  "name": "server",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "forwardPorts": [5000, 3000],
+  "portsAttributes": {
+    "5000": { "label": "TCP server" },
+    "3000": { "label": "Grafana" }
+  },
+  "postCreateCommand": "pip install -r server/requirements.txt"
+}
