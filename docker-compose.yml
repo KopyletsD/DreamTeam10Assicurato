@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: forum
       POSTGRES_USER: forum
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-codespaces-dev-postgres-password}
     ports:
       - "5432:5432"
     volumes:
@@ -27,11 +27,11 @@ services:
     image: influxdb:2.7-alpine
     environment:
       DOCKER_INFLUXDB_INIT_MODE: setup
-      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_USERNAME}
-      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD}
-      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG}
-      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET}
-      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN}
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_USERNAME:-admin}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD:-codespaces-dev-influx-password}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG:-forum-org}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET:-forum_metrics}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:-codespaces-dev-influx-token}
     ports:
       - "8086:8086"
     volumes:
@@ -40,11 +40,11 @@ services:
   grafana:
     image: grafana/grafana-oss:11.3.0
     environment:
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
-      INFLUX_ORG: ${INFLUX_ORG}
-      INFLUX_BUCKET: ${INFLUX_BUCKET}
-      INFLUX_TOKEN: ${INFLUX_TOKEN}
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-codespaces-dev-grafana-password}
+      INFLUX_ORG: ${INFLUX_ORG:-forum-org}
+      INFLUX_BUCKET: ${INFLUX_BUCKET:-forum_metrics}
+      INFLUX_TOKEN: ${INFLUX_TOKEN:-codespaces-dev-influx-token}
     ports:
       - "3000:3000"
     depends_on:
@@ -58,13 +58,13 @@ services:
     environment:
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: 5000
-      DATABASE_URL: postgresql://forum:${POSTGRES_PASSWORD}@postgres:5432/forum
+      DATABASE_URL: postgresql://forum:${POSTGRES_PASSWORD:-codespaces-dev-postgres-password}@postgres:5432/forum
       MQTT_HOST: mosquitto
       MQTT_PORT: 1883
       INFLUX_URL: http://influxdb:8086
-      INFLUX_TOKEN: ${INFLUX_TOKEN}
-      INFLUX_ORG: ${INFLUX_ORG}
-      INFLUX_BUCKET: ${INFLUX_BUCKET}
+      INFLUX_TOKEN: ${INFLUX_TOKEN:-codespaces-dev-influx-token}
+      INFLUX_ORG: ${INFLUX_ORG:-forum-org}
+      INFLUX_BUCKET: ${INFLUX_BUCKET:-forum_metrics}
     ports:
       - "5000:5000"
     depends_on:
