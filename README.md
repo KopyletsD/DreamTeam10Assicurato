@@ -20,6 +20,8 @@ flowchart LR
 
 The client receives live messages as server-pushed TCP `event` responses. It never connects directly to MQTT: this keeps broker access and authorization at the server, while MQTT still provides the internal Publish/Subscribe layer. Complete architecture, topic naming, PostgreSQL schema, and known boundaries are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The full socket protocol is in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
+For a detailed, line-by-line explanation of the restored sample-style client, see [docs/CLIENT_GUIDE.md](docs/CLIENT_GUIDE.md).
+
 ## Repository paths
 
 The existing layout is retained:
