@@ -36,6 +36,11 @@ services:
       - "8086:8086"
     volumes:
       - influxdb-data:/var/lib/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping", "--host", "http://localhost:8086"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   grafana:
     image: grafana/grafana-oss:11.3.0
@@ -48,7 +53,8 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - influxdb
+      influxdb:
+        condition: service_healthy
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
@@ -73,7 +79,7 @@ services:
       mosquitto:
         condition: service_started
       influxdb:
-        condition: service_started
+        condition: service_healthy
 
 volumes:
   postgres-data:

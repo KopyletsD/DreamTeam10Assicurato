@@ -25,7 +25,7 @@ The client receives live messages as server-pushed TCP `event` responses. It nev
 The existing layout is retained:
 
 - `server/` — Python TCP server, database code, MQTT bridge, and migration.
-- `client/Client.Core/` — asynchronous C# protocol client and shared models.
+- `client/Client.Core/` — small C# `Socket` protocol client and shared models.
 - `client/Client.WinForms/` — Windows desktop GUI.
 - `infra/` — Mosquitto and Grafana provisioning.
 - `docker-compose.yml` — development infrastructure and server.
@@ -80,11 +80,42 @@ On Windows with .NET 8 SDK installed:
 dotnet run --project client/Client.WinForms/Client.Winforms.csproj
 ```
 
-Enter a reachable server host, port, and a username. The client uses async networking, so a slow or lost connection is shown in the status bar rather than freezing the GUI. Messages support Unicode, including emoji. Use Ctrl+Enter to post a message.
+Enter a reachable server host, port, and a username. The networking class follows the reference `Socket` + `Command` + `Response` shape, but sends and receives in the background so a slow or lost connection does not freeze the GUI. Messages support Unicode, including emoji. Use Ctrl+Enter to post a message.
+
+### Connect from a Windows client to Codespaces
+
+The `https://<codespace>-5000.app.github.dev` address is an HTTP(S) URL and cannot carry this raw TCP protocol. On the Windows computer running the client, authenticate GitHub CLI and create a local TCP bridge. Keep this PowerShell command running:
+
+```powershell
+gh auth login
+gh codespace ports forward 5000:5000 -c <codespace-name>
+```
+
+Then enter `127.0.0.1`, port `5000`, and a username in the client. In the Codespace, confirm the server is alive with `docker compose logs server`. Keep port `5000` private: the CLI tunnel is authenticated and does not require the port to be public.
 
 ## Monitoring in Grafana
 
-Open `http://localhost:3000`, sign in with `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` from `.env`, and Grafana will already have a **Forum InfluxDB** data source. Create a dashboard with these Flux queries:
+Open `http://localhost:3000`, sign in with `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` from `.env`, and open **Dashboards → Forum Pub/Sub → Forum Pub/Sub Activity**. The data source and dashboard are provisioned automatically.
+
+The data source is explicitly configured for InfluxDB 2 / Flux, with the Docker-network address `http://influxdb:8086`, org, bucket, and token. Grafana runs in a separate container, so `localhost:8086` would incorrectly point to Grafana itself. The dashboard queries the exact measurements written by the server: `active_clients` and `messages_published`.
+
+If the dashboard is empty, use these checks in order:
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs influxdb grafana server
+docker compose exec influxdb sh -lc 'influx bucket list --host http://localhost:8086 --org "$DOCKER_INFLUXDB_INIT_ORG" --token "$DOCKER_INFLUXDB_INIT_ADMIN_TOKEN"'
+```
+
+Then connect a client and create a forum/message. Refresh the dashboard and set its time range to **Last 1 hour**. If `server` logs `could not write InfluxDB metric`, the server token, org, or bucket does not match the already-initialized InfluxDB volume. For a development-only reset (this deletes local PostgreSQL, InfluxDB, Grafana, and MQTT data), run:
+
+```bash
+docker compose down -v
+docker compose up -d --build
+```
+
+The pre-provisioned panels use these Flux queries if you prefer to recreate them manually:
 
 **Active clients** (Stat panel):
 

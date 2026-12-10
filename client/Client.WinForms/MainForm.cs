@@ -102,8 +102,7 @@ public sealed class MainForm : Form
         discussion.Controls.Add(compose);
         discussion.Controls.Add(forumHeader);
 
-       var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
-        _contentSplit = split;
+        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
         _contentSplit = split;
         split.Panel1.Controls.Add(_feeds);
         split.Panel2.Controls.Add(discussion);

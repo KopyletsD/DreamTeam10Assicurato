@@ -5,97 +5,98 @@ using Newtonsoft.Json.Linq;
 
 namespace Client.Core;
 
+// These two classes deliberately mirror the original socket-client exercise.
+public sealed class Command
+{
+    public string CommandName { get; set; } = "";
+    public List<string> ParametersList { get; set; } = new List<string>();
+}
+
+public sealed class Response
+{
+    public string Result { get; set; } = "";
+    public JToken? Data { get; set; }
+    public string? Error { get; set; }
+
+    public T DataAs<T>() where T : class =>
+        Data?.ToObject<T>() ?? throw new InvalidDataException("The server returned an invalid response payload.");
+}
+
 public sealed class ForumServerException : Exception
 {
     public ForumServerException(string error) : base(error) => Error = error;
     public string Error { get; }
 }
 
-public sealed class Command
-{
-    [JsonProperty("CommandName")]
-    public string CommandName { get; init; } = "";
-
-    [JsonProperty("ParametersList")]
-    public List<string> ParametersList { get; init; } = [];
-}
-
-public sealed class Response
-{
-    [JsonProperty("Result")]
-    public string Result { get; init; } = "";
-
-    [JsonProperty("Data")]
-    public JToken? Data { get; init; }
-
-    [JsonProperty("Error")]
-    public string? Error { get; init; }
-
-    public T DataAs<T>() where T : class => Data?.ToObject<T>() ?? throw new InvalidDataException("The server returned an invalid response payload.");
-}
-
 public sealed class Forum
 {
-    [JsonProperty("id")] public string Id { get; init; } = "";
-    [JsonProperty("name")] public string Name { get; init; } = "";
-    [JsonProperty("description")] public string Description { get; init; } = "";
-    [JsonProperty("creator")] public string Creator { get; init; } = "";
-    [JsonProperty("createdAt")] public DateTimeOffset CreatedAt { get; init; }
-    [JsonProperty("lastMessageAt")] public DateTimeOffset? LastMessageAt { get; init; }
-    [JsonProperty("messageCount")] public long MessageCount { get; init; }
-    public override string ToString() => $"{Name} ({MessageCount} messages)";
+    [JsonProperty("id")] public string Id { get; set; } = "";
+    [JsonProperty("name")] public string Name { get; set; } = "";
+    [JsonProperty("description")] public string Description { get; set; } = "";
+    [JsonProperty("creator")] public string Creator { get; set; } = "";
+    [JsonProperty("createdAt")] public DateTimeOffset CreatedAt { get; set; }
+    [JsonProperty("lastMessageAt")] public DateTimeOffset? LastMessageAt { get; set; }
+    [JsonProperty("messageCount")] public long MessageCount { get; set; }
 }
 
 public sealed class ForumMessage
 {
-    [JsonProperty("id")] public string Id { get; init; } = "";
-    [JsonProperty("forumId")] public string ForumId { get; init; } = "";
-    [JsonProperty("author")] public string Author { get; init; } = "";
-    [JsonProperty("body")] public string Body { get; init; } = "";
-    [JsonProperty("createdAt")] public DateTimeOffset CreatedAt { get; init; }
+    [JsonProperty("id")] public string Id { get; set; } = "";
+    [JsonProperty("forumId")] public string ForumId { get; set; } = "";
+    [JsonProperty("author")] public string Author { get; set; } = "";
+    [JsonProperty("body")] public string Body { get; set; } = "";
+    [JsonProperty("createdAt")] public DateTimeOffset CreatedAt { get; set; }
 }
 
-public sealed class FeedData { [JsonProperty("forums")] public List<Forum> Forums { get; init; } = []; }
-public sealed class CreateForumData { [JsonProperty("forum")] public Forum Forum { get; init; } = new(); }
+public sealed class FeedData { [JsonProperty("forums")] public List<Forum> Forums { get; set; } = new List<Forum>(); }
+public sealed class CreateForumData { [JsonProperty("forum")] public Forum Forum { get; set; } = new Forum(); }
 public sealed class HistoryData
 {
-    [JsonProperty("forum")] public Forum Forum { get; init; } = new();
-    [JsonProperty("messages")] public List<ForumMessage> Messages { get; init; } = [];
-    [JsonProperty("subscribed")] public bool Subscribed { get; init; }
+    [JsonProperty("forum")] public Forum Forum { get; set; } = new Forum();
+    [JsonProperty("messages")] public List<ForumMessage> Messages { get; set; } = new List<ForumMessage>();
+    [JsonProperty("subscribed")] public bool Subscribed { get; set; }
 }
-public sealed class LiveEventData { [JsonProperty("event")] public string Event { get; init; } = ""; [JsonProperty("message")] public ForumMessage? Message { get; init; } }
+public sealed class LiveEventData
+{
+    [JsonProperty("event")] public string Event { get; set; } = "";
+    [JsonProperty("message")] public ForumMessage? Message { get; set; }
+}
 
-/// <summary>Asynchronous, newline-framed TCP client. Only one command is in flight while push events remain immediate.</summary>
+/// <summary>
+/// Small Socket client modeled on the reference client.
+/// It is asynchronous only so a WinForms click handler never blocks the UI thread.
+/// </summary>
 public sealed class ChatClient : IDisposable
 {
-    private readonly SemaphoreSlim _commandLock = new(1, 1);
-    private TcpClient? _tcp;
-    private StreamWriter? _writer;
-    private CancellationTokenSource? _readCancellation;
-    private TaskCompletionSource<Response>? _pending;
+    private static readonly Encoding Utf8 = new UTF8Encoding(false);
+    private readonly SemaphoreSlim _commandLock = new SemaphoreSlim(1, 1);
+    private Socket? _socket;
+    private CancellationTokenSource? _receiveCancellation;
+    private TaskCompletionSource<Response>? _waitingResponse;
     private bool _disposed;
 
-    public bool IsConnected => _tcp?.Connected == true && _writer is not null;
+    public bool IsConnected => _socket?.Connected == true;
     public event Action<LiveEventData>? EventReceived;
     public event Action<string>? ProtocolWarning;
     public event Action? Disconnected;
 
     public async Task ConnectAsync(string host, int port, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("Enter a server address.", nameof(host));
+        if (string.IsNullOrWhiteSpace(host))
+            throw new ArgumentException("Enter a server address.", nameof(host));
+
         Disconnect();
-        _tcp = new TcpClient();
+        Socket socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
         try
         {
-            await _tcp.ConnectAsync(host.Trim(), port, cancellationToken);
-            NetworkStream stream = _tcp.GetStream();
-            _writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), 1024, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
-            _readCancellation = new CancellationTokenSource();
-            _ = ReadLoopAsync(_tcp, new StreamReader(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true), _readCancellation.Token);
+            await socket.ConnectAsync(host.Trim(), port, cancellationToken);
+            _socket = socket;
+            _receiveCancellation = new CancellationTokenSource();
+            _ = ReceiveLoopAsync(socket, _receiveCancellation.Token);
         }
         catch
         {
-            Disconnect();
+            socket.Dispose();
             throw;
         }
     }
@@ -106,79 +107,118 @@ public sealed class ChatClient : IDisposable
         await _commandLock.WaitAsync();
         try
         {
-            if (_writer is null) throw new IOException("Not connected to the server.");
-            _pending = new TaskCompletionSource<Response>(TaskCreationOptions.RunContinuationsAsynchronously);
-            string line = JsonConvert.SerializeObject(new Command { CommandName = commandName, ParametersList = parameters.ToList() });
-            try
+            if (_socket is null)
+                throw new IOException("Not connected to the server.");
+
+            _waitingResponse = new TaskCompletionSource<Response>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Command command = new Command
             {
-                await _writer.WriteLineAsync(line);
-                Response response = await _pending.Task.WaitAsync(TimeSpan.FromSeconds(20));
-                if (!string.Equals(response.Result, "ok", StringComparison.OrdinalIgnoreCase))
-                    throw new ForumServerException(response.Error ?? "server_error");
-                return response;
-            }
-            finally
-            {
-                _pending = null;
-            }
+                CommandName = commandName,
+                ParametersList = parameters.ToList()
+            };
+
+            // Same JSON + newline frame as the reference client, but UTF-8 and fully sent.
+            await SendAsync(JsonConvert.SerializeObject(command) + "\n");
+            Response response = await _waitingResponse.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if (!string.Equals(response.Result, "ok", StringComparison.OrdinalIgnoreCase))
+                throw new ForumServerException(response.Error ?? "server_error");
+            return response;
         }
         finally
         {
+            _waitingResponse = null;
             _commandLock.Release();
         }
     }
 
-    private async Task ReadLoopAsync(TcpClient connection, StreamReader reader, CancellationToken cancellationToken)
+    private async Task SendAsync(string text)
     {
+        Socket socket = _socket ?? throw new IOException("Not connected to the server.");
+        byte[] message = Utf8.GetBytes(text);
+        int sent = 0;
+        while (sent < message.Length)
+        {
+            int written = await socket.SendAsync(message.AsMemory(sent), SocketFlags.None);
+            if (written == 0)
+                throw new IOException("The connection to the server was closed.");
+            sent += written;
+        }
+    }
+
+    private async Task ReceiveLoopAsync(Socket socket, CancellationToken cancellationToken)
+    {
+        byte[] bytes = new byte[1024];
+        List<byte> bufferedBytes = new List<byte>();
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                string? line = await reader.ReadLineAsync(cancellationToken);
-                if (line is null) break;
-                Response? response = JsonConvert.DeserializeObject<Response>(line);
-                if (response is null || string.IsNullOrWhiteSpace(response.Result))
+                int received = await socket.ReceiveAsync(bytes, SocketFlags.None, cancellationToken);
+                if (received == 0)
+                    break;
+
+                for (int index = 0; index < received; index++)
+                    bufferedBytes.Add(bytes[index]);
+
+                int newline;
+                while ((newline = bufferedBytes.IndexOf((byte)'\n')) >= 0)
                 {
-                    ProtocolWarning?.Invoke("The server sent an invalid response.");
-                    continue;
+                    string json = Utf8.GetString(bufferedBytes.GetRange(0, newline).ToArray());
+                    bufferedBytes.RemoveRange(0, newline + 1);
+                    HandleResponse(json);
                 }
-                if (string.Equals(response.Result, "event", StringComparison.OrdinalIgnoreCase))
-                {
-                    LiveEventData? liveEvent = response.Data?.ToObject<LiveEventData>();
-                    if (liveEvent is not null) EventReceived?.Invoke(liveEvent);
-                    continue;
-                }
-                _pending?.TrySetResult(response);
             }
         }
         catch (OperationCanceledException) { }
-        catch (IOException) { }
         catch (SocketException) { }
-        catch (JsonException) { ProtocolWarning?.Invoke("The server sent malformed JSON."); }
+        catch (IOException) { }
         finally
         {
-            if (ReferenceEquals(_tcp, connection))
+            if (ReferenceEquals(_socket, socket))
             {
-                _pending?.TrySetException(new IOException("The connection to the server was lost."));
-                _writer?.Dispose();
-                _writer = null;
-                _tcp?.Dispose();
-                _tcp = null;
-                if (!_disposed) Disconnected?.Invoke();
+                _waitingResponse?.TrySetException(new IOException("The connection to the server was lost."));
+                _socket = null;
+                socket.Dispose();
+                if (!_disposed)
+                    Disconnected?.Invoke();
             }
+        }
+    }
+
+    private void HandleResponse(string json)
+    {
+        try
+        {
+            Response? response = JsonConvert.DeserializeObject<Response>(json);
+            if (response is null || string.IsNullOrWhiteSpace(response.Result))
+            {
+                ProtocolWarning?.Invoke("The server sent an invalid response.");
+                return;
+            }
+            if (string.Equals(response.Result, "event", StringComparison.OrdinalIgnoreCase))
+            {
+                LiveEventData? liveEvent = response.Data?.ToObject<LiveEventData>();
+                if (liveEvent is not null)
+                    EventReceived?.Invoke(liveEvent);
+                return;
+            }
+            _waitingResponse?.TrySetResult(response);
+        }
+        catch (JsonException)
+        {
+            ProtocolWarning?.Invoke("The server sent malformed JSON.");
         }
     }
 
     public void Disconnect()
     {
-        _pending?.TrySetException(new IOException("The connection was closed."));
-        _readCancellation?.Cancel();
-        _readCancellation?.Dispose();
-        _readCancellation = null;
-        _writer?.Dispose();
-        _writer = null;
-        _tcp?.Dispose();
-        _tcp = null;
+        _waitingResponse?.TrySetException(new IOException("The connection was closed."));
+        _receiveCancellation?.Cancel();
+        _receiveCancellation?.Dispose();
+        _receiveCancellation = null;
+        Socket? socket = _socket;
+        _socket = null;
+        socket?.Dispose();
     }
 
     public void Dispose()
