@@ -118,7 +118,7 @@ public sealed class ChatClient : IDisposable
             };
 
             // Same JSON + newline frame as the reference client, but UTF-8 and fully sent.
-            await SendLineAsync(JsonConvert.SerializeObject(command) + "\n");
+            await SendAsync(JsonConvert.SerializeObject(command) + "\n");
             Response response = await _waitingResponse.Task.WaitAsync(TimeSpan.FromSeconds(20));
             if (!string.Equals(response.Result, "ok", StringComparison.OrdinalIgnoreCase))
                 throw new ForumServerException(response.Error ?? "server_error");
@@ -131,14 +131,14 @@ public sealed class ChatClient : IDisposable
         }
     }
 
-    private async Task SendLineAsync(string line)
+    private async Task SendAsync(string text)
     {
         Socket socket = _socket ?? throw new IOException("Not connected to the server.");
-        byte[] bytes = Utf8.GetBytes(line);
+        byte[] message = Utf8.GetBytes(text);
         int sent = 0;
-        while (sent < bytes.Length)
+        while (sent < message.Length)
         {
-            int written = await socket.SendAsync(bytes.AsMemory(sent), SocketFlags.None);
+            int written = await socket.SendAsync(message.AsMemory(sent), SocketFlags.None);
             if (written == 0)
                 throw new IOException("The connection to the server was closed.");
             sent += written;
@@ -148,9 +148,7 @@ public sealed class ChatClient : IDisposable
     private async Task ReceiveLoopAsync(Socket socket, CancellationToken cancellationToken)
     {
         byte[] bytes = new byte[1024];
-        char[] chars = new char[2048];
-        Decoder decoder = Utf8.GetDecoder();
-        StringBuilder data = new StringBuilder();
+        List<byte> bufferedBytes = new List<byte>();
         try
         {
             while (!cancellationToken.IsCancellationRequested)
@@ -159,15 +157,15 @@ public sealed class ChatClient : IDisposable
                 if (received == 0)
                     break;
 
-                int charCount = decoder.GetChars(bytes, 0, received, chars, 0);
-                data.Append(chars, 0, charCount);
+                for (int index = 0; index < received; index++)
+                    bufferedBytes.Add(bytes[index]);
+
                 int newline;
-                while ((newline = data.ToString().IndexOf('\n')) >= 0)
+                while ((newline = bufferedBytes.IndexOf((byte)'\n')) >= 0)
                 {
-                    string line = data.ToString(0, newline).TrimEnd('\r');
-                    data.Remove(0, newline + 1);
-                    if (line.Length > 0)
-                        HandleResponse(line);
+                    string json = Utf8.GetString(bufferedBytes.GetRange(0, newline).ToArray());
+                    bufferedBytes.RemoveRange(0, newline + 1);
+                    HandleResponse(json);
                 }
             }
         }
